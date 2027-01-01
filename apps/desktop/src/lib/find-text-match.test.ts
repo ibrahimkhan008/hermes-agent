@@ -30,6 +30,17 @@ describe('block boundaries', () => {
     expect(highlightMatches(root, 'foobar')).toHaveLength(0)
   })
 
+  it('keeps unstyled row boundaries and skips search controls', () => {
+    const root = plant(
+      '<span data-find-row="0">first</span><span data-find-row="1">second</span>' +
+        '<span role="search">ignored</span><span>visible</span>'
+    )
+
+    expect(collectTextBlocks(root).map(block => block.text)).toEqual(['first', 'second', 'visible'])
+    expect(highlightMatches(root, 'firstsecond')).toHaveLength(0)
+    expect(highlightMatches(root, 'ignored')).toHaveLength(0)
+  })
+
   it('still joins ordinary inline tokens', () => {
     const root = plant('<code><span class="text-red-500">const</span><span> value</span></code>')
 

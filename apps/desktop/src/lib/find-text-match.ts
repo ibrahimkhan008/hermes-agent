@@ -123,7 +123,7 @@ export function findOccurrences(text: string, foldedQuery: string): number[] {
 function isSkipped(el: Element): boolean {
   const tag = el.tagName
 
-  return tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || el.matches('[role="search"]')
+  return tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || el.getAttribute('role') === 'search'
 }
 
 /** Inline elements that still render as their own line: a windowed row, or a
@@ -133,7 +133,13 @@ function isSkipped(el: Element): boolean {
 const BLOCK_BOUNDARY_SELECTOR = `[${FIND_ROW_ATTR}], .block, .flex, .grid`
 
 function isInline(el: Element): boolean {
-  return INLINE_TAGS.has(el.tagName) && !el.matches(BLOCK_BOUNDARY_SELECTOR)
+  if (!INLINE_TAGS.has(el.tagName) || el.hasAttribute(FIND_ROW_ATTR)) {
+    return false
+  }
+
+  // Plain token spans are by far the most common path. Avoid a CSS selector
+  // match for each of them, but retain the exact selector for styled spans.
+  return !el.hasAttribute('class') || !el.matches(BLOCK_BOUNDARY_SELECTOR)
 }
 
 function isHighlight(el: Element): boolean {
@@ -211,6 +217,25 @@ function wrapRanges(node: Text, ranges: readonly PendingWrap[]): void {
   const value = node.nodeValue ?? ''
 
   if (!parent) {
+    return
+  }
+
+  // A complete token is a common hit in highlighted code. Replacing it
+  // directly avoids constructing and inserting a fragment for every token.
+  if (ranges.length === 1 && ranges[0]!.from === 0 && ranges[0]!.to === value.length) {
+    const range = ranges[0]!
+    const mark = document.createElement('mark')
+
+    mark.className = HIGHLIGHT_CLASS
+
+    if (!range.first) {
+      mark.setAttribute(CONTINUATION_ATTR, '')
+    }
+
+    mark.textContent = value
+    parent.replaceChild(mark, node)
+    range.group.marks.push(mark)
+
     return
   }
 

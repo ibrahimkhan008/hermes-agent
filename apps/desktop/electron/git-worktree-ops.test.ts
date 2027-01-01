@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -106,7 +106,20 @@ test('addWorktree: a missing folder or a repo git refuses keeps its real error, 
   fs.writeFileSync(path.join(orphan, '.git'), `gitdir: ${path.join(dir, 'moved')}/.git/worktrees/orphan\n`)
 
   try {
-    await assert.rejects(addWorktree(orphan, { name: 'wt' }, 'git'), /fatal: not a git repository: /)
+    // Git versions differ in the diagnostic for a broken gitfile. Compare the actual
+    // refusal so we prove that Hermes preserves it instead of offering to initialise.
+    const refusal = spawnSync('git', ['rev-parse', '--is-inside-work-tree'], {
+      cwd: orphan,
+      encoding: 'utf8',
+      env: { ...process.env, LANGUAGE: 'C' }
+    })
+
+    assert.notEqual(refusal.status, 0)
+    assert.match(refusal.stderr, /^fatal: /)
+    await assert.rejects(addWorktree(orphan, { name: 'wt' }, 'git'), {
+      message: refusal.stderr,
+      stderr: refusal.stderr
+    })
     await assert.rejects(addWorktree(path.join(dir, 'deleted'), { name: 'wt' }, 'git'), /ENOENT/)
     // Git's own switch for "this repository belongs to somebody else"; a machine
     // config that trusts every folder (safe.directory=*) would turn it off.

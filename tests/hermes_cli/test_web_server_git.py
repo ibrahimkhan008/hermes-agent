@@ -474,8 +474,17 @@ def test_worktree_create_keeps_gits_real_error_instead_of_asking_to_init(client,
     orphan = tmp_path / "orphan"  # a linked checkout whose main repository was moved away
     orphan.mkdir()
     (orphan / ".git").write_text(f"gitdir: {tmp_path}/moved/.git/worktrees/orphan\n", encoding="utf-8")
+    # Git versions use different wording for a broken gitfile. Assert the actual
+    # diagnostic is preserved, and not replaced by the consent-to-init response.
+    refusal = subprocess.run(
+        ["git", "rev-parse", "--is-inside-work-tree"], cwd=orphan,
+        env={**os.environ, "LANGUAGE": "C"}, capture_output=True, text=True, check=False,
+    )
+    assert refusal.returncode != 0
+    assert refusal.stderr.startswith("fatal: ")
     broken = client.post("/api/git/worktree/create", json={"path": str(orphan), "name": "wt"})
-    assert broken.status_code == 400 and "not a git repository: " in broken.json()["detail"]
+    assert broken.status_code == 400
+    assert broken.json()["detail"] == refusal.stderr.strip()
 
     repo = tmp_path / "someone-elses"
     repo.mkdir()

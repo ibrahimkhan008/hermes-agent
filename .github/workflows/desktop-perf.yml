@@ -66,7 +66,7 @@ concurrency:
 jobs:
   perf:
     name: Desktop perf (base vs head, same VM)
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     # Advisory: a red job must not fail the calling ci.yaml run (and through it a release).
     continue-on-error: true
     # Off the release's critical path, and capped so it stays off it. stable-release.yml's
@@ -75,15 +75,18 @@ jobs:
     # 13.3 min, e2e 17.9 min) while acceptance started at +33.7 / +36.1 min, gated by the
     # packaging/signing legs. This job takes ~17.3 min at runs=3 (dispatches 48960993819,
     # 48962731827); 30 min leaves headroom and still ends before acceptance can start.
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - name: Checkout repository
-        uses: useblacksmith/checkout@25227e61ff9dafe400e22fa487b673eac4e4409a  # v1
+        uses: actions/checkout@f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a # v7.0.1
         with:
           # Full history and tags: the baseline is the previous release tag.
           fetch-depth: 0
           ref: ${{ inputs.commit || inputs.head_ref }}
           persist-credentials: false
+
+      - name: Fetch upstream release tags (fork validation)
+        run: git fetch --tags https://github.com/NousResearch/hermes-agent.git
 
       - name: Resolve baseline and scenarios
         id: plan
