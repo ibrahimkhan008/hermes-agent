@@ -948,7 +948,8 @@ API_SERVER_CORS_ORIGINS=http://localhost:3000,http://127.0.0.1:3000
 When CORS is enabled:
 - **Preflight responses** include `Access-Control-Max-Age: 600` (10 minute cache)
 - **SSE streaming responses** include CORS headers so browser EventSource clients work correctly
-- **`X-Hermes-Session-Id`** is an allowed request header, so browsers on an allowlisted origin can request session continuation.
+- **Allowed methods** are `GET, POST, PATCH, DELETE, OPTIONS`; `PATCH` supports session renames and job updates.
+- **`X-Hermes-Session-Id`** and **`X-Hermes-Session-Key`** are allowed request headers, so authenticated browser clients can request session continuation and scope long-term memory. Both echoed response headers are exposed via `Access-Control-Expose-Headers` on JSON and SSE responses.
 - **`Idempotency-Key`** is an allowed request header — clients can send it for deduplication (see [Idempotency keys](#idempotency-keys) for what a key covers and how long it is kept)
 
 Most documented frontends such as Open WebUI connect server-to-server and do not need CORS at all.

@@ -218,6 +218,8 @@ def _create_app(adapter: APIServerAdapter) -> web.Application:
     app.router.add_get("/v1/capabilities", adapter._handle_capabilities)
     app.router.add_get("/v1/skills", adapter._handle_skills)
     app.router.add_get("/v1/toolsets", adapter._handle_toolsets)
+    app.router.add_patch("/api/sessions/{session_id}", adapter._handle_patch_session)
+    app.router.add_patch("/api/jobs/{job_id}", adapter._handle_update_job)
     app.router.add_post("/api/sessions/{session_id}/chat", adapter._handle_session_chat)
     app.router.add_post("/api/sessions/{session_id}/chat/stream", adapter._handle_session_chat_stream)
     app.router.add_post("/v1/chat/completions", adapter._handle_chat_completions)
@@ -1703,14 +1705,40 @@ class TestCORS:
                 headers={
                     "Origin": "http://localhost:3000",
                     "Access-Control-Request-Method": "POST",
-                    "Access-Control-Request-Headers": "Authorization, Content-Type, Idempotency-Key",
+                    "Access-Control-Request-Headers": (
+                        "Authorization, Content-Type, Idempotency-Key, X-Hermes-Session-Id, X-Hermes-Session-Key"
+                    ),
                 },
             )
             assert resp.status == 200
             assert resp.headers.get("Access-Control-Allow-Origin") == "http://localhost:3000"
-            allowed = resp.headers.get("Access-Control-Allow-Headers", "")
-            assert "Authorization" in allowed
-            assert "Idempotency-Key" in allowed
+            allowed = {header.strip().lower() for header in resp.headers["Access-Control-Allow-Headers"].split(",")}
+            assert {"authorization", "content-type", "idempotency-key",
+                    "x-hermes-session-id", "x-hermes-session-key"} <= allowed
+
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize("path", ["/api/jobs/abc", "/api/sessions/abc"])
+    async def test_cors_allows_patch_method(self, path):
+        """Both job updates and session renames can be preflighted (#150279)."""
+        origin = "http://localhost:3000"
+        adapter = _make_adapter(cors_origins=[origin])
+        app = _create_app(adapter)
+        async with TestClient(TestServer(app)) as cli:
+            resp = await cli.options(
+                path,
+                headers={
+                    "Origin": origin,
+                    "Access-Control-Request-Method": "PATCH",
+                    "Access-Control-Request-Headers": "authorization, content-type",
+                },
+            )
+            assert resp.status == 200
+            assert resp.headers["Access-Control-Allow-Origin"] == origin
+            methods = {method.strip() for method in resp.headers["Access-Control-Allow-Methods"].split(",")}
+            assert "PATCH" in methods
+            allowed = {header.strip().lower() for header in resp.headers["Access-Control-Allow-Headers"].split(",")}
+            assert {"authorization", "content-type"} <= allowed
 
 
     @pytest.mark.asyncio
@@ -1720,7 +1748,7 @@ class TestCORS:
         resolve CORS up front: the middleware can't touch headers after
         ``prepare()`` flushes them (#72892).
         """
-        adapter = _make_adapter(cors_origins=["http://localhost:3000"])
+        adapter = _make_adapter(api_key="sk-secret", cors_origins=["http://localhost:3000"])
         app = _create_app(adapter)
         admitted = (Path("unused"), {"delivery_id": "d1", "status": "queued"}) if live_bot_chat else None
         settled = {"delivery_id": "d1", "status": "settled", "reply": "ok"}
@@ -1739,13 +1767,21 @@ class TestCORS:
                 resp = await cli.post(
                     "/api/sessions/s1/chat/stream",
                     json={"message": "hi"},
-                    headers={"Origin": "http://localhost:3000"},
+                    headers={
+                        "Origin": "http://localhost:3000",
+                        "Authorization": "Bearer sk-secret",
+                        "X-Hermes-Session-Key": "webui:chan-1",
+                    },
                 )
                 assert resp.status == 200
                 await resp.text()  # consume SSE stream fully
                 assert mock_run.called is not live_bot_chat
         assert resp.headers.get("Access-Control-Allow-Origin") == "http://localhost:3000"
         assert "POST" in resp.headers.get("Access-Control-Allow-Methods", "")
+        assert resp.headers["X-Hermes-Session-Id"] == "s1"
+        assert resp.headers["X-Hermes-Session-Key"] == "webui:chan-1"
+        exposed = {header.strip().lower() for header in resp.headers.get("Access-Control-Expose-Headers", "").split(",")}
+        assert {"x-hermes-session-id", "x-hermes-session-key"} <= exposed
 
 
 # ---------------------------------------------------------------------------
@@ -1846,8 +1882,10 @@ class TestSessionIdHeader:
                 assert mock_run.call_count == 0
 
     @pytest.mark.asyncio
-    async def test_provided_session_id_loads_history_from_db(self, auth_adapter):
+    @pytest.mark.parametrize("stream", [False, True], ids=["json", "sse"])
+    async def test_provided_session_id_loads_history_from_db(self, stream):
         """When X-Hermes-Session-Id is provided, history comes from SessionDB not request body."""
+        auth_adapter = _make_adapter(api_key="sk-secret", cors_origins=["http://localhost:3000"])
         mock_result = {"final_response": "OK", "messages": [], "api_calls": 1}
         db_history = [
             {"role": "user", "content": "stored message 1"},
@@ -1864,10 +1902,16 @@ class TestSessionIdHeader:
 
                 resp = await cli.post(
                     "/v1/chat/completions",
-                    headers={"X-Hermes-Session-Id": "existing-session", "Authorization": "Bearer sk-secret"},
+                    headers={
+                        "Origin": "http://localhost:3000",
+                        "Authorization": "Bearer sk-secret",
+                        "X-Hermes-Session-Id": "existing-session",
+                        "X-Hermes-Session-Key": "webui:chan-1",
+                    },
                     # Request body has different history — should be ignored
                     json={
                         "model": "hermes-agent",
+                        "stream": stream,
                         "messages": [
                             {"role": "user", "content": "old msg from client"},
                             {"role": "assistant", "content": "old reply from client"},
@@ -1875,8 +1919,19 @@ class TestSessionIdHeader:
                         ],
                     },
                 )
+                assert resp.status == 200
+                if stream:
+                    assert resp.content_type == "text/event-stream"
+                    assert "data: [DONE]" in await resp.text()
+                else:
+                    assert resp.content_type == "application/json"
+                    assert (await resp.json())["choices"][0]["message"]["content"] == "OK"
 
-            assert resp.status == 200
+            assert resp.headers["Access-Control-Allow-Origin"] == "http://localhost:3000"
+            assert resp.headers["X-Hermes-Session-Id"] == "existing-session"
+            assert resp.headers["X-Hermes-Session-Key"] == "webui:chan-1"
+            exposed = {header.strip().lower() for header in resp.headers.get("Access-Control-Expose-Headers", "").split(",")}
+            assert {"x-hermes-session-id", "x-hermes-session-key"} <= exposed
             call_kwargs = mock_run.call_args.kwargs
             # History must come from DB, not from the request body
             assert call_kwargs["conversation_history"] == db_history
