@@ -2,6 +2,8 @@
 name: JS Tests
 
 on:
+  push:
+    branches: [validation/cors-40171-git-diagnostics]
   workflow_call:
     inputs:
       commit:
