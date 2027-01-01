@@ -46,7 +46,7 @@ jobs:
     # on the split without a planning job.
     name: Run tests (${{ matrix.slice }}/6)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -124,7 +124,9 @@ jobs:
           HERMES_TEST_SLICE: ${{ matrix.slice }}/6
           HERMES_TEST_FORKSERVER: "1"
           HERMES_TEST_POOLED: "1"
-          HERMES_TEST_WORKERS: 24
+          HERMES_TEST_WORKERS: 4
+          # Keep pooled batches short enough for the original 600s batch deadline on the four-core fork runner.
+          HERMES_TEST_BATCH_SIZE: 10
           HERMES_TEST_FILE_TIMEOUT: 600
           HERMES_TEST_QUARANTINE_MODE: exclude
           HERMES_TEST_JUNIT_XML: ${{ runner.temp }}/pytest-junit-slice-${{ matrix.slice }}.xml
@@ -145,7 +147,7 @@ jobs:
           scripts/run_tests.sh --quarantine-mode only --file-retries 0 \
             --junit-xml "$RUNNER_TEMP/pytest-junit-quarantine.xml"
         env:
-          HERMES_TEST_WORKERS: 8
+          HERMES_TEST_WORKERS: 4
           HERMES_TEST_FILE_TIMEOUT: 600
           OPENROUTER_API_KEY: ""
           OPENAI_API_KEY: ""
@@ -440,7 +442,7 @@ jobs:
     # 8 vCPU ran each moved shard within 13% of 16; git was already 11% slower on 16
     # than on 32 vCPU, so it was not halved again.
     runs-on: ${{ matrix.shard == 'git' && 'ubuntu-24.04' || 'ubuntu-24.04' }}
-    timeout-minutes: 60
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
@@ -453,6 +455,9 @@ jobs:
           # The upgrade start version is the newest release behind HEAD (tests/e2e/core/upgrade/_install_helpers.upgrade_base).
           fetch-depth: 0
           fetch-tags: true
+
+      - name: Fetch upstream release tags (fork validation)
+        run: git fetch --tags https://github.com/NousResearch/hermes-agent.git
 
       - name: Set up Node
         # `hermes update` builds the web UI / TUI workspaces.
@@ -555,7 +560,7 @@ jobs:
           # Each file drives real installs/updaters (process trees plus uv and
           # git I/O); cpu_count of them at once starves their deadlines. A
           # shard holds at most ~7 files, so this runs each shard in one wave.
-          HERMES_TEST_WORKERS: "6"
+          HERMES_TEST_WORKERS: "2"
           HERMES_TEST_FILE_TIMEOUT: "3000"
           HERMES_TEST_QUARANTINE_MODE: exclude
           HERMES_TEST_JUNIT_XML: ${{ runner.temp }}/pytest-junit-e2e-upgrade-${{ matrix.shard }}.xml
@@ -586,7 +591,7 @@ jobs:
         env:
           SHARD: ${{ matrix.shard }}
           HERMES_E2E_STRICT_ACCEPTANCE: ${{ inputs.strict_acceptance }}
-          HERMES_TEST_WORKERS: "6"
+          HERMES_TEST_WORKERS: "2"
           HERMES_TEST_FILE_TIMEOUT: "3000"
           OPENROUTER_API_KEY: ""
           OPENAI_API_KEY: ""
