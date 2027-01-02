@@ -204,6 +204,8 @@ jobs:
         env:
           # Fork runners have fewer cores than upstream; avoid concurrent timing-test contention.
           VITEST_MAX_WORKERS: 2
+          # Reused Vitest workers can exceed the default 4 GiB V8 heap.
+          NODE_OPTIONS: --max-old-space-size=6144
           OXLINT_WARN_BASE: ${{ steps.lint-base.outputs.base }}
         run: just check-js-ci --concurrency 1 --shard "${{ matrix.shard }}/${{ strategy.job-total }}"
 
